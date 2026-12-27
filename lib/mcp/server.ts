@@ -29,7 +29,7 @@ export function createTwiggyMcpServer(userId: string): McpServer {
     {
       title: 'Search restaurants',
       description:
-        'Search restaurants in the authenticated user city with optional cuisine, veg, diet, max price, rating, max ETA, and open_only filters. Free-text descriptions are omitted as untrusted data.',
+        'Search restaurants in the authenticated user city with optional q (matches restaurant name, cuisine, or safe dish name), cuisine, veg, diet, max price, rating, max ETA, and open_only filters. Free-text descriptions are omitted as untrusted data.',
       inputSchema: searchRestaurantsInputShape,
       outputSchema: searchRestaurantsOutputShape,
     },

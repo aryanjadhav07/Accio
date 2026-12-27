@@ -33,6 +33,7 @@ export interface RestaurantSearchResult {
   min_eta_minutes: number;
   min_price: number | null;
   matching_dish_count: number;
+  matching_dish_names: string[];
 }
 
 export interface MenuDishView {
@@ -82,11 +83,6 @@ export async function searchRestaurants(
     if (filters.open_only && !isRestaurantOpenNow(r, now)) {
       return false;
     }
-    if (queryLower) {
-      // Never search or return restaurant free-text descriptions (untrusted input).
-      const haystack = `${r.name} ${r.cuisine}`.toLowerCase();
-      if (!haystack.includes(queryLower)) return false;
-    }
     return true;
   });
 
@@ -115,6 +111,9 @@ export async function searchRestaurants(
     const travelMinutes = calculateTravelMinutes(distanceKm);
     const menu = dishesByRestaurant.get(r.id) ?? [];
 
+    const restaurantMatchesQuery =
+      !queryLower || `${r.name} ${r.cuisine}`.toLowerCase().includes(queryLower);
+
     const matchingDishes = menu.filter((d) => {
       if (filters.veg && d.vegType !== 'veg') return false;
       if (!isDishAllowedForDiet(d, effectiveDiet)) return false;
@@ -123,6 +122,10 @@ export async function searchRestaurants(
       if (filters.max_price !== undefined && d.price > filters.max_price) return false;
       const eta = d.prepMinutes + travelMinutes;
       if (filters.max_eta !== undefined && eta > filters.max_eta) return false;
+      // Never search restaurant free-text descriptions (untrusted input); match dish names instead.
+      if (queryLower && !restaurantMatchesQuery && !d.name.toLowerCase().includes(queryLower)) {
+        return false;
+      }
       return true;
     });
 
@@ -130,6 +133,9 @@ export async function searchRestaurants(
 
     const minPrep = Math.min(...matchingDishes.map((d) => d.prepMinutes));
     const minPrice = Math.min(...matchingDishes.map((d) => d.price));
+    const matchingDishNames = Array.from(
+      new Set(matchingDishes.map((d) => d.name))
+    ).slice(0, 3);
     const openNow = isRestaurantOpenNow(r, now);
 
     results.push({
@@ -149,6 +155,7 @@ export async function searchRestaurants(
       min_eta_minutes: minPrep + travelMinutes,
       min_price: minPrice,
       matching_dish_count: matchingDishes.length,
+      matching_dish_names: matchingDishNames,
     });
   }
 

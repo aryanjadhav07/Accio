@@ -96,7 +96,7 @@ export function buildModelToolsFromMcp(params: {
   const tools: ToolSet = {
     search_restaurants: tool({
       description:
-        'Search restaurants in the user city with cuisine, veg, diet, max price, rating, max ETA, and open_only filters.',
+        'Search restaurants in the user city. `q` matches restaurant name, cuisine, or safe dish names. Supports cuisine, veg, diet, max price, rating, max ETA, and open_only.',
       inputSchema: z.object(searchRestaurantsInputShape),
       execute: (args) => invoke('search_restaurants', args),
     }),

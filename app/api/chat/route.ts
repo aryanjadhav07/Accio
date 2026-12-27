@@ -49,6 +49,10 @@ export interface GenieMessageMetadata {
     delivery_address: string;
   };
   errorKind?: 'rate_limit' | 'tool_error' | 'model_error';
+  usage?: {
+    inputTokens: number;
+    outputTokens: number;
+  };
 }
 
 type GenieUIMessage = UIMessage<GenieMessageMetadata>;
@@ -267,25 +271,39 @@ export async function POST(request: Request) {
 
     return result.toUIMessageStreamResponse({
       messageMetadata: ({ part }): GenieMessageMetadata | undefined => {
-        if (part.type === 'finish' && lastPreview) {
-          const pendingToken = signPendingState({
-            user_id: userId,
-            confirmation_id: lastPreview.confirmation_id,
-            subtotal: lastPreview.subtotal,
-            requires_high_value_ack: lastPreview.requires_high_value_ack,
-            reasons: lastPreview.high_value_reasons,
-            stage: 'preview',
-          });
-          return {
-            pendingToken,
-            pendingPreview: {
+        if (part.type === 'finish') {
+          const totalUsage = (part as { totalUsage?: { inputTokens?: number; outputTokens?: number } }).totalUsage;
+          const usage =
+            totalUsage &&
+            typeof totalUsage.inputTokens === 'number' &&
+            typeof totalUsage.outputTokens === 'number'
+              ? {
+                  inputTokens: totalUsage.inputTokens,
+                  outputTokens: totalUsage.outputTokens,
+                }
+              : undefined;
+          if (lastPreview) {
+            const pendingToken = signPendingState({
+              user_id: userId,
               confirmation_id: lastPreview.confirmation_id,
               subtotal: lastPreview.subtotal,
               requires_high_value_ack: lastPreview.requires_high_value_ack,
               reasons: lastPreview.high_value_reasons,
               stage: 'preview',
-            },
-          };
+            });
+            return {
+              pendingToken,
+              pendingPreview: {
+                confirmation_id: lastPreview.confirmation_id,
+                subtotal: lastPreview.subtotal,
+                requires_high_value_ack: lastPreview.requires_high_value_ack,
+                reasons: lastPreview.high_value_reasons,
+                stage: 'preview',
+              },
+              ...(usage ? { usage } : {}),
+            };
+          }
+          if (usage) return { usage };
         }
         return undefined;
       },

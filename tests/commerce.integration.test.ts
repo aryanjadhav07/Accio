@@ -88,6 +88,16 @@ describe.skipIf(!hasDb)('commerce integration (live Neon DB)', () => {
       expect(r.is_open_now).toBe(true);
       expect(r.min_eta_minutes).toBeLessThanOrEqual(60);
     }
+
+    // Dish-name search via `q` matches safe dishes without searching descriptions.
+    const dishSearch = await searchRestaurants(
+      userAId,
+      { q: 'Masala Dosa', limit: 20 },
+      DAYTIME_IST
+    );
+    expect(dishSearch.restaurants.some((r) => r.id === 'R001')).toBe(true);
+    const r001Hit = dishSearch.restaurants.find((r) => r.id === 'R001');
+    expect(r001Hit?.matching_dish_names.some((n) => /Masala Dosa/i.test(n))).toBe(true);
   });
 
   it('blocks menu and cart access outside user city', async () => {

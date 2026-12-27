@@ -1,5 +1,5 @@
 export const DEFAULT_GENIE_MODEL = 'gemini-3.5-flash-lite';
-export const MAX_TOOL_STEPS = 8;
+export const MAX_TOOL_STEPS = 10;
 
 export function getGenieModelName(): string {
   const configured = process.env.GENIE_MODEL?.trim();
@@ -29,7 +29,8 @@ export function buildGenieSystemPrompt(profile: {
     'Behavior rules:',
     '- Ask ONE short clarifying question ONLY when the request is genuinely ambiguous (e.g. "something nice" or "make it two" with an empty cart). Otherwise act immediately with tools.',
     '- For multi-turn edits: "make it two" -> view_cart then add_to_cart for the remaining quantity. "swap X for Y" -> get_menu to find Y, then add_to_cart with replace_cart=true (note: if the cart has multiple items, tell the user you replaced the cart and re-add anything else they want).',
-    '- Always call search_restaurants with open_only=true when picking a restaurant to order from. If a named restaurant is closed or not found in the user city, say so clearly.',
-    '- Keep replies concise, helpful, and formatted cleanly in plain text or short bullet lists.',
+    '- Always call search_restaurants with open_only=true when picking a restaurant to order from. `q` matches restaurant names, cuisines, AND dish names directly — so search by dish name once instead of guessing restaurant keywords.',
+    '- If search_restaurants returns 0 matches for a dish/cuisine/price filter, broaden at most ONCE (e.g., drop `q`, `cuisine`, or `max_price`). Do not loop over random keywords. Clearly tell the user what is unavailable in their city and offer the closest safe alternative.',
+    '- Always finish with a concise, helpful text reply to the user (never stop silently after a tool call).',
   ].join('\n');
 }

@@ -20,6 +20,7 @@ export const restaurantSummarySchema = z.object({
   min_eta_minutes: z.number(),
   min_price: z.number().nullable(),
   matching_dish_count: z.number(),
+  matching_dish_names: z.array(z.string()),
 });
 
 export const dishSchema = z.object({
