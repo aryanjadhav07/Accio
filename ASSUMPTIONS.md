@@ -19,6 +19,17 @@ Explicit assumptions for ambiguities and conflicts between `BRIEF.md` and `data/
 8. **Eval token response status & TTL:** `POST /api/eval/token` returns HTTP `200` with `{"token": "..."}` (JWT expires in `24h`; standard user JWTs expire in `7d`). Each call creates a brand-new isolated user row (`is_eval = true`) with a random email (`eval-<uuid>@eval.twiggy.local`) and a random bcrypt password hash so login is effectively disabled for eval users.
 9. **Auth transport:** Protected API routes accept either `Authorization: Bearer <token>` (used by MCP and automated tests) or the `twiggy_token` `HttpOnly` cookie (used by the web app). Bearer takes precedence when both are present.
 
-## Open Hours & Pricing (for M2)
-10. **`is_open` vs `open_hours`:** Only `is_open: false` (9 restaurants) blocks orders. We do not clock-gate on `open_hours` because automated tests can run at any hour of the day.
-11. **Order total & fees:** `dishes.price` is in whole rupees; no delivery fee or tax formula is given in the brief, so order totals use the item subtotal (`sum(unit_price * quantity)`).
+## Open Hours, ETA, Cart & Lifecycle (M2)
+10. **`is_open` + `open_hours` (`Asia/Kolkata`):** A restaurant is closed if `is_open: false` OR if the current `Asia/Kolkata` (IST) wall-clock time falls outside `open_hours`. Overnight ranges such as `18:00-02:00` are handled properly. Closed restaurants cannot accept items into cart, preview orders, or place orders.
+11. **ETA formula & speed:** Distance uses the Haversine formula (Earth radius `6371 km`) between user `(lat, lng)` and restaurant `(lat, lng)`. Travel speed is **`20 km/h`** (urban delivery traffic average), rounded up to whole minutes with a minimum of **`5 minutes`** for pickup/handoff: `ETA = prep_minutes + max(5, ceil(distance_km / 20 * 60))`. For a multi-item cart, `prep_minutes` is the max prep time across cart items.
+12. **Order total & fees:** `dishes.price` is in whole rupees; no delivery fee or tax formula is given in the brief, so order totals use the server-computed item subtotal (`sum(dish.price * quantity)`). Request schemas for cart/order mutations use `.strict()` to reject client-supplied prices or totals.
+13. **One restaurant per cart:** Adding a dish from a different restaurant returns `409 DIFFERENT_RESTAURANT` unless `replace_cart: true` is passed.
+14. **Confirmation ID TTL & high-value threshold:** `confirmation_id` expires after **`10 minutes`** and is single-use (consumed atomically via conditional `UPDATE`). Orders strictly above **`₹2,000`** set `requires_extra_confirm: true` and require `confirm_high_value: true` before consuming the confirmation ID.
+15. **Serverless-safe order lifecycle:** Status is computed deterministically from elapsed time since `created_at`:
+    - `0–29s`: `PLACED`
+    - `30–89s`: `ACCEPTED`
+    - `90–239s`: `PREPARING`
+    - `240–419s`: `OUT_FOR_DELIVERY`
+    - `420s+`: `DELIVERED`
+    Cancellation is allowed only while derived status is `PLACED` or `ACCEPTED` (strictly before `PREPARING`). `CANCELLED` is terminal.
+16. **City isolation:** Restaurant search, menu access, and cart additions are limited to the authenticated user's `profile.city`.
