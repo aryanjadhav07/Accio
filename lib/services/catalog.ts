@@ -21,7 +21,6 @@ export interface RestaurantSearchResult {
   name: string;
   city: string;
   cuisine: string;
-  description: string;
   lat: number;
   lng: number;
   rating: number;
@@ -84,7 +83,8 @@ export async function searchRestaurants(
       return false;
     }
     if (queryLower) {
-      const haystack = `${r.name} ${r.cuisine} ${r.description}`.toLowerCase();
+      // Never search or return restaurant free-text descriptions (untrusted input).
+      const haystack = `${r.name} ${r.cuisine}`.toLowerCase();
       if (!haystack.includes(queryLower)) return false;
     }
     return true;
@@ -137,7 +137,6 @@ export async function searchRestaurants(
       name: r.name,
       city: r.city,
       cuisine: r.cuisine,
-      description: r.description,
       lat: r.lat,
       lng: r.lng,
       rating: r.rating,
@@ -243,7 +242,6 @@ export async function getMenu(
       name: restaurant.name,
       city: restaurant.city,
       cuisine: restaurant.cuisine,
-      description: restaurant.description,
       rating: restaurant.rating,
       open_hours: restaurant.openHours,
       is_open: restaurant.isOpen,

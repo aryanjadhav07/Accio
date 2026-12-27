@@ -156,6 +156,7 @@ export const confirmations = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
+    cartHash: text('cart_hash').notNull(),
     cartSnapshot: jsonb('cart_snapshot').$type<CartSnapshot>().notNull(),
     subtotal: integer('subtotal').notNull(),
     requiresExtraConfirm: boolean('requires_extra_confirm')

@@ -1,8 +1,9 @@
 import 'server-only';
-import { and, desc, eq, gt, isNull } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull } from 'drizzle-orm';
 import { getDb } from '../db';
 import {
   confirmations,
+  dishes,
   orders,
   restaurants,
   type CartSnapshot,
@@ -12,9 +13,9 @@ import type { PlaceOrderInput } from '../validation/commerce';
 import { clearCart, viewCart } from './cart';
 import {
   CONFIRMATION_TTL_MINUTES,
-  EXTRA_CONFIRM_THRESHOLD_INR,
   assertDishSafeForProfile,
-  requiresExtraConfirmation,
+  computeCartHash,
+  evaluateHighValueAck,
 } from './guardrails';
 import { isRestaurantOpenNow } from './hours';
 import {
@@ -56,7 +57,11 @@ export async function previewOrder(userId: string, now: Date = new Date()) {
   const cart = await viewCart(userId, now);
 
   if (!cart.restaurant || cart.items.length === 0 || cart.eta_minutes === null) {
-    throw new AppError('EMPTY_CART', 'Your cart is empty. Add items before previewing an order.', 400);
+    throw new AppError(
+      'EMPTY_CART',
+      'Your cart is empty. Add items before previewing an order.',
+      400
+    );
   }
 
   if (!cart.restaurant.is_open_now) {
@@ -82,7 +87,8 @@ export async function previewOrder(userId: string, now: Date = new Date()) {
   }
 
   const subtotal = cart.items.reduce((sum, i) => sum + i.line_total, 0);
-  const extraConfirm = requiresExtraConfirmation(subtotal);
+  const cartHash = computeCartHash(cart.restaurant.id, cart.items);
+  const highValue = evaluateHighValueAck(subtotal, profile.default_budget);
   const expiresAt = new Date(now.getTime() + CONFIRMATION_TTL_MINUTES * 60_000);
 
   const snapshot: CartSnapshot = {
@@ -97,29 +103,30 @@ export async function previewOrder(userId: string, now: Date = new Date()) {
     .insert(confirmations)
     .values({
       userId,
+      cartHash,
       cartSnapshot: snapshot,
       subtotal,
-      requiresExtraConfirm: extraConfirm,
+      requiresExtraConfirm: highValue.required,
       expiresAt,
     })
     .returning();
 
   return {
     confirmation_id: confirmation.id,
+    cart_hash: confirmation.cartHash,
     restaurant: cart.restaurant,
     items: cart.items,
     subtotal,
     eta_minutes: cart.eta_minutes,
     delivery_address: profile.address,
     expires_at: confirmation.expiresAt.toISOString(),
-    requires_extra_confirm: extraConfirm,
-    budget_warning:
-      profile.default_budget !== null && subtotal > profile.default_budget
-        ? `Order total ₹${subtotal} exceeds your default budget of ₹${profile.default_budget}.`
-        : null,
-    message: extraConfirm
-      ? `High-value order (₹${subtotal} > ₹${EXTRA_CONFIRM_THRESHOLD_INR}). Explicit extra confirmation is required before placing this order.`
-      : `Review your order from ${cart.restaurant.name} (₹${subtotal}, ETA ${cart.eta_minutes} min) and confirm to place it.`,
+    requires_high_value_ack: highValue.required,
+    exceeds_2000: highValue.exceeds_2000,
+    exceeds_budget: highValue.exceeds_budget,
+    high_value_reasons: highValue.reasons,
+    message: highValue.required
+      ? `${highValue.reasons.join(' ')} Ask the user to confirm again before calling place_order with acknowledge_high_value: true.`
+      : `Review your order from ${cart.restaurant.name} (₹${subtotal}, ETA ${cart.eta_minutes} min) and ask the user for confirmation before calling place_order.`,
   };
 }
 
@@ -159,29 +166,37 @@ export async function placeOrder(
   if (confirmation.expiresAt.getTime() <= now.getTime()) {
     throw new AppError(
       'CONFIRMATION_EXPIRED',
-      'This confirmation ID has expired. Call preview_order again.',
+      'This confirmation ID has expired (5 minute limit). Call preview_order again.',
       400
     );
   }
 
-  // Check high-value confirmation and guardrails BEFORE consuming the confirmation ID.
-  const serverSubtotal = confirmation.cartSnapshot.items.reduce(
-    (sum, item) => sum + item.unit_price * item.quantity,
-    0
-  );
-  if (requiresExtraConfirmation(serverSubtotal) && !input.confirm_high_value) {
+  // Re-check live cart matches the exact cart hash bound to this confirmation ID.
+  const currentCart = await viewCart(userId, now);
+  if (!currentCart.restaurant || currentCart.items.length === 0) {
     throw new AppError(
-      'EXTRA_CONFIRMATION_REQUIRED',
-      `Order total is ₹${serverSubtotal} (above ₹${EXTRA_CONFIRM_THRESHOLD_INR}). Ask the user to confirm again, then pass confirm_high_value: true.`,
-      400,
-      { subtotal: serverSubtotal, threshold: EXTRA_CONFIRM_THRESHOLD_INR }
+      'CART_CHANGED',
+      'Your cart is empty or changed after preview_order. Call preview_order again.',
+      409
+    );
+  }
+  const currentCartHash = computeCartHash(
+    currentCart.restaurant.id,
+    currentCart.items
+  );
+  if (currentCartHash !== confirmation.cartHash) {
+    throw new AppError(
+      'CART_CHANGED',
+      'Your cart changed after preview_order. Call preview_order again to review the updated order.',
+      409
     );
   }
 
+  // Re-check live restaurant opening hours in Asia/Kolkata.
   const [restaurant] = await db
     .select()
     .from(restaurants)
-    .where(eq(restaurants.id, confirmation.cartSnapshot.restaurant_id))
+    .where(eq(restaurants.id, currentCart.restaurant.id))
     .limit(1);
 
   if (!restaurant || !isRestaurantOpenNow(restaurant, now)) {
@@ -192,16 +207,42 @@ export async function placeOrder(
     );
   }
 
-  for (const item of confirmation.cartSnapshot.items) {
-    assertDishSafeForProfile(
+  // Re-check live dish records for allergens and diet right before placing the order.
+  const dishIds = currentCart.items.map((i) => i.dish_id);
+  const liveDishes = await db
+    .select()
+    .from(dishes)
+    .where(inArray(dishes.id, dishIds));
+  const liveById = new Map(liveDishes.map((d) => [d.id, d]));
+
+  let serverSubtotal = 0;
+  for (const item of currentCart.items) {
+    const liveDish = liveById.get(item.dish_id);
+    if (!liveDish) {
+      throw new AppError(
+        'DISH_NOT_FOUND',
+        `Dish "${item.dish_id}" is no longer available.`,
+        404
+      );
+    }
+    assertDishSafeForProfile(liveDish, profile);
+    serverSubtotal += liveDish.price * item.quantity;
+  }
+
+  // Check high-value / budget acknowledgement BEFORE consuming the confirmation ID.
+  const highValue = evaluateHighValueAck(serverSubtotal, profile.default_budget);
+  if (highValue.required && !input.acknowledge_high_value) {
+    throw new AppError(
+      'HIGH_VALUE_ACK_REQUIRED',
+      `${highValue.reasons.join(' ')} Ask the user to agree again, then call place_order with acknowledge_high_value: true.`,
+      400,
       {
-        id: item.dish_id,
-        name: item.name,
-        vegType: item.veg_type,
-        jainFriendly: item.jain_friendly,
-        allergens: item.allergens,
-      },
-      profile
+        subtotal: serverSubtotal,
+        budget: highValue.budget,
+        exceeds_2000: highValue.exceeds_2000,
+        exceeds_budget: highValue.exceeds_budget,
+        reasons: highValue.reasons,
+      }
     );
   }
 
@@ -235,12 +276,12 @@ export async function placeOrder(
       restaurantId: restaurant.id,
       confirmationId: consumed.id,
       status: 'PLACED',
-      items: consumed.cartSnapshot.items,
+      items: currentCart.items,
       subtotal: serverSubtotal,
       deliveryAddress: profile.address,
       deliveryLat: profile.lat,
       deliveryLng: profile.lng,
-      etaMinutes: consumed.cartSnapshot.eta_minutes,
+      etaMinutes: currentCart.eta_minutes ?? consumed.cartSnapshot.eta_minutes,
       statusUpdatedAt: now,
       createdAt: now,
     })

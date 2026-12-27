@@ -45,7 +45,7 @@ export const updateCartItemSchema = z.strictObject({
 
 export const placeOrderSchema = z.strictObject({
   confirmation_id: z.uuid(),
-  confirm_high_value: z.boolean().default(false),
+  acknowledge_high_value: z.boolean().default(false),
 });
 
 export const uuidParamSchema = z.uuid();

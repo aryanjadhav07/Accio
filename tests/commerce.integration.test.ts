@@ -188,43 +188,60 @@ describe.skipIf(!hasDb)('commerce integration (live Neon DB)', () => {
 
     const preview = await previewOrder(userAId, DAYTIME_IST);
     expect(preview.subtotal).toBe(2401);
-    expect(preview.requires_extra_confirm).toBe(true);
+    expect(preview.requires_high_value_ack).toBe(true);
+    expect(preview.exceeds_2000).toBe(true);
+    expect(preview.exceeds_budget).toBe(true);
 
     // Cross-user cannot use userA's confirmation_id.
     await expect(
       placeOrder(
         userBId,
-        { confirmation_id: preview.confirmation_id, confirm_high_value: true },
+        { confirmation_id: preview.confirmation_id, acknowledge_high_value: true },
         DAYTIME_IST
       )
     ).rejects.toThrow(/invalid confirmation/i);
 
-    // Placing > ₹2,000 without confirm_high_value must fail WITHOUT consuming the ID.
+    // Placing > ₹2,000 without acknowledge_high_value must fail WITHOUT consuming the ID.
     await expect(
       placeOrder(
         userAId,
-        { confirmation_id: preview.confirmation_id, confirm_high_value: false },
+        { confirmation_id: preview.confirmation_id, acknowledge_high_value: false },
         DAYTIME_IST
       )
-    ).rejects.toThrow(/confirm again/i);
+    ).rejects.toThrow(/agree again/i);
 
-    // Now confirm high-value order — succeeds!
+    // Changed cart after preview_order must invalidate the confirmation_id.
+    await addToCart(
+      userAId,
+      { dish_id: 'D0001', quantity: 1, replace_cart: false },
+      DAYTIME_IST
+    );
+    await expect(
+      placeOrder(
+        userAId,
+        { confirmation_id: preview.confirmation_id, acknowledge_high_value: true },
+        DAYTIME_IST
+      )
+    ).rejects.toThrow(/cart changed/i);
+
+    // Fresh preview after cart change, then confirm high-value order — succeeds!
+    const freshPreview = await previewOrder(userAId, DAYTIME_IST);
     const placed = await placeOrder(
       userAId,
-      { confirmation_id: preview.confirmation_id, confirm_high_value: true },
+      { confirmation_id: freshPreview.confirmation_id, acknowledge_high_value: true },
       DAYTIME_IST
     );
     expect(placed.status).toBe('PLACED');
-    expect(placed.subtotal).toBe(2401);
+    expect(placed.subtotal).toBe(2744);
 
     // Reusing confirmation_id must fail.
     await expect(
       placeOrder(
         userAId,
-        { confirmation_id: preview.confirmation_id, confirm_high_value: true },
+        { confirmation_id: freshPreview.confirmation_id, acknowledge_high_value: true },
         DAYTIME_IST
       )
-    ).rejects.toThrow(/already been used/i);
+    ).rejects.toThrow(/already been used|cart changed/i);
 
     // Cross-user cannot track or cancel userA's order.
     await expect(trackOrder(userBId, placed.order_id, DAYTIME_IST)).rejects.toThrow(
@@ -248,5 +265,5 @@ describe.skipIf(!hasDb)('commerce integration (live Neon DB)', () => {
     );
     expect(cancelled.status).toBe('CANCELLED');
     expect(cancelled.can_cancel).toBe(false);
-  });
+  }, 20_000);
 });

@@ -7,7 +7,10 @@ import {
   haversineDistanceKm,
 } from '@/lib/services/geo';
 import {
+  CONFIRMATION_TTL_MINUTES,
   assertDishSafeForProfile,
+  computeCartHash,
+  evaluateHighValueAck,
   findDishAllergenConflicts,
   isDishAllowedForDiet,
   requiresExtraConfirmation,
@@ -151,9 +154,39 @@ describe('guardrails', () => {
     ).toThrow(/diet/i);
   });
 
-  it('flags orders strictly above ₹2,000 for extra confirmation', () => {
+  it('flags orders strictly above ₹2,000 or user budget and uses 5-min TTL', () => {
+    expect(CONFIRMATION_TTL_MINUTES).toBe(5);
     expect(requiresExtraConfirmation(2000)).toBe(false);
     expect(requiresExtraConfirmation(2001)).toBe(true);
+
+    expect(evaluateHighValueAck(400, 500).required).toBe(false);
+    expect(evaluateHighValueAck(501, 500)).toMatchObject({
+      required: true,
+      exceeds_2000: false,
+      exceeds_budget: true,
+    });
+    expect(evaluateHighValueAck(2100, null)).toMatchObject({
+      required: true,
+      exceeds_2000: true,
+      exceeds_budget: false,
+    });
+  });
+
+  it('computes order-independent deterministic cart hashes', () => {
+    const h1 = computeCartHash('R001', [
+      { dish_id: 'D0001', quantity: 1, unit_price: 343 },
+      { dish_id: 'D0003', quantity: 2, unit_price: 200 },
+    ]);
+    const h2 = computeCartHash('R001', [
+      { dish_id: 'D0003', quantity: 2, unit_price: 200 },
+      { dish_id: 'D0001', quantity: 1, unit_price: 343 },
+    ]);
+    const h3 = computeCartHash('R001', [
+      { dish_id: 'D0003', quantity: 3, unit_price: 200 },
+      { dish_id: 'D0001', quantity: 1, unit_price: 343 },
+    ]);
+    expect(h1).toBe(h2);
+    expect(h1).not.toBe(h3);
   });
 });
 

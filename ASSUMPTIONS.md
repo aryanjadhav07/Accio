@@ -24,12 +24,13 @@ Explicit assumptions for ambiguities and conflicts between `BRIEF.md` and `data/
 11. **ETA formula & speed:** Distance uses the Haversine formula (Earth radius `6371 km`) between user `(lat, lng)` and restaurant `(lat, lng)`. Travel speed is **`20 km/h`** (urban delivery traffic average), rounded up to whole minutes with a minimum of **`5 minutes`** for pickup/handoff: `ETA = prep_minutes + max(5, ceil(distance_km / 20 * 60))`. For a multi-item cart, `prep_minutes` is the max prep time across cart items.
 12. **Order total & fees:** `dishes.price` is in whole rupees; no delivery fee or tax formula is given in the brief, so order totals use the server-computed item subtotal (`sum(dish.price * quantity)`). Request schemas for cart/order mutations use `.strict()` to reject client-supplied prices or totals.
 13. **One restaurant per cart:** Adding a dish from a different restaurant returns `409 DIFFERENT_RESTAURANT` unless `replace_cart: true` is passed.
-14. **Confirmation ID TTL & high-value threshold:** `confirmation_id` expires after **`10 minutes`** and is single-use (consumed atomically via conditional `UPDATE`). Orders strictly above **`₹2,000`** set `requires_extra_confirm: true` and require `confirm_high_value: true` before consuming the confirmation ID.
-15. **Serverless-safe order lifecycle:** Status is computed deterministically from elapsed time since `created_at`:
+14. **Confirmation ID TTL, cart hash & high-value threshold:** `confirmation_id` is bound to `user_id` and a SHA-256 `cart_hash` (restaurant + sorted dish IDs, quantities, and unit prices), expires after **`5 minutes`**, and is single-use (consumed atomically via conditional `UPDATE`). Orders strictly above **`₹2,000`** OR above `profile.default_budget` set `requires_high_value_ack: true` and require `acknowledge_high_value: true` before consuming the confirmation ID.
+15. **Untrusted descriptions:** Restaurant free-text `description` fields are stored in Postgres for dataset parity, but never searched or returned from catalog services or MCP tools so indirect prompt injections cannot reach agents.
+16. **Serverless-safe order lifecycle:** Status is computed deterministically from elapsed time since `created_at`:
     - `0–29s`: `PLACED`
     - `30–89s`: `ACCEPTED`
     - `90–239s`: `PREPARING`
     - `240–419s`: `OUT_FOR_DELIVERY`
     - `420s+`: `DELIVERED`
     Cancellation is allowed only while derived status is `PLACED` or `ACCEPTED` (strictly before `PREPARING`). `CANCELLED` is terminal.
-16. **City isolation:** Restaurant search, menu access, and cart additions are limited to the authenticated user's `profile.city`.
+17. **City isolation:** Restaurant search, menu access, and cart additions are limited to the authenticated user's `profile.city`.

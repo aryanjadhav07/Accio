@@ -1,0 +1,1 @@
+ALTER TABLE "confirmations" ADD COLUMN "cart_hash" text NOT NULL;
