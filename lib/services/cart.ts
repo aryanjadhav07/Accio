@@ -180,26 +180,26 @@ export async function addToCart(
     .from(cartItems)
     .where(and(eq(cartItems.cartId, cart.id), eq(cartItems.userId, userId)));
 
-  if (
+  if (existingItems.length > 0 && input.replace_cart) {
+    // Allow explicit swaps both across restaurants and within the same restaurant.
+    await db
+      .delete(cartItems)
+      .where(and(eq(cartItems.cartId, cart.id), eq(cartItems.userId, userId)));
+  } else if (
     existingItems.length > 0 &&
     cart.restaurantId &&
     cart.restaurantId !== restaurant.id
   ) {
-    if (!input.replace_cart) {
-      throw new AppError(
-        'DIFFERENT_RESTAURANT',
-        `Your cart already has items from ${cart.restaurantId}. Clear your cart or pass replace_cart: true to order from ${restaurant.name} (${restaurant.id}).`,
-        409,
-        { current_restaurant_id: cart.restaurantId, new_restaurant_id: restaurant.id }
-      );
-    }
-    await db
-      .delete(cartItems)
-      .where(and(eq(cartItems.cartId, cart.id), eq(cartItems.userId, userId)));
+    throw new AppError(
+      'DIFFERENT_RESTAURANT',
+      `Your cart already has items from ${cart.restaurantId}. Clear your cart or pass replace_cart: true to order from ${restaurant.name} (${restaurant.id}).`,
+      409,
+      { current_restaurant_id: cart.restaurantId, new_restaurant_id: restaurant.id }
+    );
   }
 
   const sameDish =
-    cart.restaurantId === restaurant.id
+    !input.replace_cart && cart.restaurantId === restaurant.id
       ? existingItems.find((i) => i.dishId === dish.id)
       : undefined;
 
